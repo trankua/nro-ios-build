@@ -1,0 +1,65 @@
+name: Build iOS IPA (NRO Lo)
+
+on:
+  workflow_dispatch:
+    inputs:
+      zip_url:
+        description: 'Link tai file NRO_Lo_iOS_Xcode.zip (tu GitHub Release)'
+        required: true
+        type: string
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+    steps:
+      - name: Download and unzip XcodeProject
+        env:
+          ZIP_URL: ${{ inputs.zip_url }}
+        run: |
+          curl -L --fail "$ZIP_URL" -o XcodeProject.zip
+          mkdir -p work
+          unzip -q XcodeProject.zip -d work
+          PROJ_DIR=$(dirname "$(find work -name 'Unity-iPhone.xcodeproj' -maxdepth 3 | head -n 1)")
+          echo "PROJ_DIR=$PROJ_DIR" >> $GITHUB_ENV
+          echo "Found Xcode project at: $PROJ_DIR"
+
+      - name: Fix executable permissions (Windows -> macOS)
+        run: |
+          cd "$PROJ_DIR"
+          chmod +x process_symbols.sh 2>/dev/null || true
+          chmod +x MapFileParser.sh 2>/dev/null || true
+          find Il2CppOutputProject -type f \( -name "il2cpp" -o -name "*.sh" -o -name "clang*" -o -name "UnityLinker" \) -exec chmod +x {} + 2>/dev/null || true
+
+      - name: Build Unsigned iOS App with Xcode
+        run: |
+          cd "$PROJ_DIR"
+          xcodebuild \
+            -project Unity-iPhone.xcodeproj \
+            -scheme Unity-iPhone \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$GITHUB_WORKSPACE/DerivedData" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            ENABLE_BITCODE=NO \
+            build
+
+      - name: Package IPA
+        run: |
+          APP_PATH=$(find "$GITHUB_WORKSPACE/DerivedData/Build/Products/Release-iphoneos" -maxdepth 1 -name "*.app" | head -n 1)
+          echo "Found .app at: $APP_PATH"
+          mkdir -p "$GITHUB_WORKSPACE/ipa_out/Payload"
+          cp -R "$APP_PATH" "$GITHUB_WORKSPACE/ipa_out/Payload/"
+          cd "$GITHUB_WORKSPACE/ipa_out"
+          zip -r -q "$GITHUB_WORKSPACE/NRO_Lo_iOS.ipa" Payload
+          ls -lh "$GITHUB_WORKSPACE/NRO_Lo_iOS.ipa"
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NRO_Lo_iOS_IPA
+          path: NRO_Lo_iOS.ipa
+          retention-days: 14
