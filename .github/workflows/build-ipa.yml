@@ -6,6 +6,7 @@ on:
       zip_url:
         description: 'Link tai file NRO_Lo_iOS_Xcode.zip (tu GitHub Release)'
         required: true
+        default: 'https://github.com/trankua/nro-ios-build/releases/download/v1/NRO_Lo_iOS_Xcode.zip'
         type: string
 
 jobs:
@@ -16,11 +17,19 @@ jobs:
         env:
           ZIP_URL: ${{ inputs.zip_url }}
         run: |
-          curl -L --fail "$ZIP_URL" -o XcodeProject.zip
+          echo "Downloading: $ZIP_URL"
+          curl -fSL --retry 3 "$ZIP_URL" -o XcodeProject.zip
+          ls -lh XcodeProject.zip
           mkdir -p work
-          unzip -q XcodeProject.zip -d work
-          PROJ_DIR=$(dirname "$(find work -name 'Unity-iPhone.xcodeproj' -maxdepth 3 | head -n 1)")
-          echo "PROJ_DIR=$PROJ_DIR" >> $GITHUB_ENV
+          ditto -xk XcodeProject.zip work
+          PROJ_FILE=$(find work -maxdepth 3 -name 'Unity-iPhone.xcodeproj' | head -n 1)
+          if [ -z "$PROJ_FILE" ]; then
+            echo "ERROR: Unity-iPhone.xcodeproj not found!"
+            ls -la work
+            exit 1
+          fi
+          PROJ_DIR=$(dirname "$PROJ_FILE")
+          echo "PROJ_DIR=$PROJ_DIR" >> "$GITHUB_ENV"
           echo "Found Xcode project at: $PROJ_DIR"
 
       - name: Fix executable permissions (Windows -> macOS)
