@@ -1,0 +1,90 @@
+name: Build Prime iOS IPA
+
+on:
+  push:
+    paths:
+      - 'xcode_parts/**'
+      - '.github/workflows/build-prime-ipa.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-prime-ipa:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Reassemble and unzip XcodeProject
+        run: |
+          cat xcode_parts/xcode.zip.part* > XcodeProject.zip
+          ls -lh XcodeProject.zip
+          mkdir -p work
+          ditto -xk XcodeProject.zip work
+          PROJ_FILE=$(find work -maxdepth 3 -name 'Unity-iPhone.xcodeproj' | head -n 1)
+          if [ -z "$PROJ_FILE" ]; then
+            echo "ERROR: Unity-iPhone.xcodeproj not found!"
+            ls -la work
+            exit 1
+          fi
+          PROJ_DIR=$(dirname "$PROJ_FILE")
+          echo "PROJ_DIR=$PROJ_DIR" >> "$GITHUB_ENV"
+          echo "Found Xcode project at: $PROJ_DIR"
+
+      - name: Fix executable permissions (Windows -> macOS)
+        run: |
+          cd "$PROJ_DIR"
+          chmod +x *.sh 2>/dev/null || true
+          find Il2CppOutputProject -type f \( -name "il2cpp" -o -name "*.sh" -o -name "clang*" -o -name "UnityLinker" \) -exec chmod +x {} + 2>/dev/null || true
+
+      - name: Build Unsigned iOS App with Xcode
+        run: |
+          cd "$PROJ_DIR"
+          xcodebuild \
+            -project Unity-iPhone.xcodeproj \
+            -scheme Unity-iPhone \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$GITHUB_WORKSPACE/DerivedData" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            ENABLE_BITCODE=NO \
+            build
+
+      - name: Package Ngoc-Rong-Prime.ipa
+        run: |
+          APP_PATH=$(find "$GITHUB_WORKSPACE/DerivedData/Build/Products/Release-iphoneos" -maxdepth 1 -name "*.app" | head -n 1)
+          echo "Found .app at: $APP_PATH"
+          if [ -z "$APP_PATH" ]; then
+            echo "ERROR: .app bundle not found!"
+            exit 1
+          fi
+          mkdir -p "$GITHUB_WORKSPACE/ipa_out/Payload"
+          cp -R "$APP_PATH" "$GITHUB_WORKSPACE/ipa_out/Payload/"
+          cd "$GITHUB_WORKSPACE/ipa_out"
+          zip -r -q "$GITHUB_WORKSPACE/Ngoc-Rong-Prime.ipa" Payload
+          ls -lh "$GITHUB_WORKSPACE/Ngoc-Rong-Prime.ipa"
+
+      - name: Upload IPA to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view prime-ipa-latest >/dev/null 2>&1; then
+            gh release upload prime-ipa-latest "$GITHUB_WORKSPACE/Ngoc-Rong-Prime.ipa" --clobber
+          else
+            gh release create prime-ipa-latest "$GITHUB_WORKSPACE/Ngoc-Rong-Prime.ipa" \
+              --title "Ngoc Rong Prime iOS IPA (Latest)" \
+              --notes "Automated unsigned iOS build from Unity 6000.3.30f1"
+          fi
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ngoc-Rong-Prime-IPA
+          path: Ngoc-Rong-Prime.ipa
+          retention-days: 14
